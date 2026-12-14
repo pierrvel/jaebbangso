@@ -1,5 +1,5 @@
 import { getStore } from '../_lib/store.js';
-import { readRawBody, safeEqual, sendJson } from '../_lib/policy.js';
+import { invalidateLatestMetaCache, readRawBody, safeEqual, sendJson } from '../_lib/policy.js';
 
 const MAX_FRAME_BYTES = 512 * 1024;
 const MAX_INVENTORY_HEADER = 8192;
@@ -72,6 +72,7 @@ export function createDeviceFrameHandler(deps = {}) {
         meta.lastSeenAt = currentMs;
         if (inventory) meta.inventory = inventory;
         await store.set('jb:latest_meta', JSON.stringify(meta), { ex: FRAME_TTL_SECONDS });
+        invalidateLatestMetaCache(store);
         await store.expire(`jb:frame:${meta.seq}`, FRAME_TTL_SECONDS);
         return sendJson(res, 200, { ok: true, heartbeat: true, seq: meta.seq }, noStore);
       } catch {
@@ -108,6 +109,7 @@ export function createDeviceFrameHandler(deps = {}) {
 
     await store.set(`jb:frame:${seq}`, body.toString('base64'), { ex: FRAME_TTL_SECONDS });
     await store.set('jb:latest_meta', JSON.stringify(meta), { ex: FRAME_TTL_SECONDS });
+    invalidateLatestMetaCache(store);
 
     return sendJson(res, 200, { ok: true, seq, bytes: body.length }, noStore);
   };

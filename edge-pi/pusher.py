@@ -301,7 +301,7 @@ def parse_args():
     parser.add_argument('--no-detect', action='store_true', help='칸별 빵 유무 자동 판별 비활성화')
     parser.add_argument('--motion-threshold', type=float, default=3.0)
     parser.add_argument('--min-interval', type=float, default=2.0)
-    parser.add_argument('--heartbeat-interval', type=float, default=30.0)
+    parser.add_argument('--heartbeat-interval', type=float, default=60.0)
     parser.add_argument('--always-on', action='store_true', help='운영시간 외 야간 슬립 비활성화')
     parser.add_argument('--sample', action='store_true', help='합성 테스트 영상 전송 (실제 카메라 아님)')
     args = parser.parse_args()

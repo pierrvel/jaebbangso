@@ -79,7 +79,7 @@ test('device/frame rejects unauthorized tokens and accepts valid JPEG + heartbea
   assert.equal(okRes.statusCode, 200);
   assert.equal(okRes.json().seq, 1);
 
-  currentMs += 100_000;
+  currentMs += 160_000;
   const staleRes = mockRes();
   await statusHandler({ method: 'GET', url: '/api/status', headers: {} }, staleRes);
   assert.equal(staleRes.json().stale, true);
@@ -101,7 +101,7 @@ test('device/frame rejects unauthorized tokens and accepts valid JPEG + heartbea
   const freshRes = mockRes();
   await statusHandler({ method: 'GET', url: '/api/status', headers: {} }, freshRes);
   assert.equal(freshRes.json().stale, false);
-  assert.match(freshRes.headers['cache-control'], /s-maxage=2/);
+  assert.match(freshRes.headers['cache-control'], /s-maxage=5/);
   assert.equal(JSON.stringify(freshRes.json()).includes(env.BREAD_DEVICE_TOKEN), false);
 });
 
@@ -158,11 +158,13 @@ test('watch enforces empty JSON, refresh freeze, cooldown, and daily limit', asy
   assert.equal(dailyRes.json().reason, 'daily_limit');
 });
 
-test('frame serves immutable JPEG by seq and blocks cross-site hotlink', async () => {
-  const currentMs = 1_700_000_000_000;
+test('frame requires watch bucket token, blocks query bypass/hotlink, and serves immutable JPEG', async () => {
+  let currentMs = 1_700_000_000_000;
   const store = new MemoryStore(() => currentMs);
   const env = makeEnv();
   const deviceHandler = createDeviceFrameHandler({ store, env, now: () => currentMs });
+  const statusHandler = createStatusHandler({ store, env, now: () => currentMs });
+  const watchHandler = createWatchHandler({ store, env, now: () => currentMs });
   const frameHandler = createFrameHandler({ store, env, now: () => currentMs });
 
   await deviceHandler(
@@ -170,16 +172,58 @@ test('frame serves immutable JPEG by seq and blocks cross-site hotlink', async (
     mockRes()
   );
 
+  // Block query-string cache bypass on /api/status without touching Redis
+  const qsStatusRes = mockRes();
+  await statusHandler({ method: 'GET', url: '/api/status?t=12345', headers: {} }, qsStatusRes);
+  assert.equal(qsStatusRes.statusCode, 400);
+  assert.equal(qsStatusRes.json().reason, 'query_not_allowed');
+
+  // Block direct /api/frame without watch token
+  const noTokenRes = mockRes();
+  await frameHandler({ method: 'GET', url: '/api/frame?v=1', headers: { 'sec-fetch-site': 'same-origin' } }, noTokenRes);
+  assert.equal(noTokenRes.statusCode, 403);
+  assert.equal(noTokenRes.json().reason, 'watch_required');
+
+  // Acquire frameToken via /api/watch
+  const watchRes = mockRes();
+  await watchHandler({ method: 'POST', headers: { origin: env.SITE_ORIGIN }, body: '{}' }, watchRes);
+  assert.equal(watchRes.statusCode, 200);
+  const { frameToken } = watchRes.json();
+  assert.match(frameToken, /^\d+\.[0-9a-f]{16}$/);
+
   const hotlinkRes = mockRes();
-  await frameHandler({ method: 'GET', url: '/api/frame?v=1', headers: { 'sec-fetch-site': 'cross-site' } }, hotlinkRes);
+  await frameHandler(
+    { method: 'GET', url: `/api/frame?v=1&k=${frameToken}`, headers: { 'sec-fetch-site': 'cross-site' } },
+    hotlinkRes
+  );
   assert.equal(hotlinkRes.statusCode, 403);
 
+  const extraQueryRes = mockRes();
+  await frameHandler(
+    { method: 'GET', url: `/api/frame?v=1&k=${frameToken}&t=999`, headers: { 'sec-fetch-site': 'same-origin' } },
+    extraQueryRes
+  );
+  assert.equal(extraQueryRes.statusCode, 400);
+  assert.equal(extraQueryRes.json().reason, 'invalid_query');
+
   const imgRes = mockRes();
-  await frameHandler({ method: 'GET', url: '/api/frame?v=1', headers: { 'sec-fetch-site': 'same-origin' } }, imgRes);
+  await frameHandler(
+    { method: 'GET', url: `/api/frame?v=1&k=${frameToken}`, headers: { 'sec-fetch-site': 'same-origin' } },
+    imgRes
+  );
   assert.equal(imgRes.statusCode, 200);
   assert.equal(imgRes.headers['content-type'], 'image/jpeg');
   assert.match(imgRes.headers['cache-control'], /immutable/);
   assert.deepEqual(imgRes.buffer(), SAMPLE_JPEG);
+
+  // Token expires after 5 minutes
+  currentMs += 5 * 60_000;
+  const expiredRes = mockRes();
+  await frameHandler(
+    { method: 'GET', url: `/api/frame?v=1&k=${frameToken}`, headers: { 'sec-fetch-site': 'same-origin' } },
+    expiredRes
+  );
+  assert.equal(expiredRes.statusCode, 403);
 });
 
 test('admin password hashing verifies valid password and rejects invalid hashes', () => {

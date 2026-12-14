@@ -102,12 +102,16 @@ export class UpstashStore {
 }
 
 let sharedMemoryStore = null;
+let cachedUpstash = null;
 
 export function getStore(env = process.env) {
   const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
   const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
   if (url && token) {
-    return new UpstashStore(url, token);
+    if (!cachedUpstash || cachedUpstash.url !== url || cachedUpstash.token !== token) {
+      cachedUpstash = { url, token, store: new UpstashStore(url, token) };
+    }
+    return cachedUpstash.store;
   }
   if (!sharedMemoryStore) {
     sharedMemoryStore = new MemoryStore();

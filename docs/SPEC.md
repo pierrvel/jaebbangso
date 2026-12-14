@@ -11,7 +11,7 @@
 ```text
 [교내 Raspberry Pi 5 + Logitech Brio 300] (edge-pi/pusher.py)
    ├─ 1) 자판기 유리창 ROI Crop (초상권 차단 + JPEG 크기 35% 절감)
-   ├─ 2) MotionGate 변화 감지 (변화 있을 때만 최소 2초 간격 전송, 정지 시 30초 생존신고)
+   ├─ 2) MotionGate 변화 감지 (변화 있을 때만 최소 2초 간격 전송, 정지 시 60초 생존신고)
    ├─ 3) KST 운영시간 외 자동 슬립 + USB 오류 시 지수 백오프(3s→10s→30s) 재연결
    │
    └── HTTPS POST (Authorization: Bearer <BREAD_DEVICE_TOKEN>) ──▶ [Vercel /api/device/frame]
@@ -21,9 +21,9 @@
                                                                      jb:viewer:* 시청/일일/쿨다운)
                                                                             │
 [전교생 브라우저] (web-dashboard/src/shopfront.js)                          │
-   ├─ 1) GET /api/status (2초마다, s-maxage=2 CDN 캐시) ◀───────────────────┘
-   ├─ 2) POST /api/watch (1회 60초, 일일 300초, 쿨다운 30초, 새로고침 시 만료 유지)
-   └─ 3) frameSeq 바뀐 경우에만 GET /api/frame?v=<seq> (immutable CDN 100% 캐시 히트)
+   ├─ 1) GET /api/status (5초마다, s-maxage=5 CDN 캐시, 쿼리 우회 차단) ◀─────────┘
+   ├─ 2) POST /api/watch (1회 60초, 일일 300초, 쿨다운 30초, 버킷 frameToken 발급)
+   └─ 3) frameSeq 바뀐 경우에만 GET /api/frame?v=<seq>&k=<frameToken> (immutable CDN 캐시)
 ```
 
 ### 왜 이 구조가 최고효율인가?
@@ -48,9 +48,9 @@
 - [api/_lib/store.js](file:///c:/Users/dugi/Desktop/자판기/api/_lib/store.js): `UpstashStore` (REST API) 및 로컬/테스트용 TTL `MemoryStore`.
 - [api/_lib/policy.js](file:///c:/Users/dugi/Desktop/자판기/api/_lib/policy.js): KST 운영 시간, 익명 쿠키 해시, 동일 출처 검증, 상수 시간 토큰 비교.
 - [api/device/frame.js](file:///c:/Users/dugi/Desktop/자판기/api/device/frame.js): `POST /api/device/frame` — 토큰 검증 후 JPEG(최대 512 KiB) 저장 및 `?heartbeat=1` 생존신고 처리.
-- [api/status.js](file:///c:/Users/dugi/Desktop/자판기/api/status.js): `GET /api/status` — `s-maxage=2` 캐시, 운영 여부·`frameSeq`·`ageSeconds`·`stale`(90초) 반환.
-- [api/watch.js](file:///c:/Users/dugi/Desktop/자판기/api/watch.js): `POST /api/watch` — 빈 JSON 요청만 허용, 익명 `HttpOnly` 쿠키 기반 1회 60초(새로고침 유지)·일일 300초·쿨다운 30초 제어.
-- [api/frame.js](file:///c:/Users/dugi/Desktop/자판기/api/frame.js): `GET /api/frame?v=<seq>` — `cross-site` 핫링킹 차단 및 `Cache-Control: public, max-age=60, s-maxage=120, immutable` 응답.
+- [api/status.js](file:///c:/Users/dugi/Desktop/자판기/api/status.js): `GET /api/status` — `s-maxage=5` CDN 캐시·인메모리 정책/메타 캐싱·임의 쿼리(`?t=`) `400` 차단·`stale`(150초) 반환.
+- [api/watch.js](file:///c:/Users/dugi/Desktop/자판기/api/watch.js): `POST /api/watch` — 빈 JSON 요청만 허용, 익명 `HttpOnly` 쿠키 기반 1회 60초·일일 300초·쿨다운 30초 제어 및 2분 버킷 `frameToken` 발급.
+- [api/frame.js](file:///c:/Users/dugi/Desktop/자판기/api/frame.js): `GET /api/frame?v=<seq>&k=<frameToken>` — `k` 버킷 토큰 검증·`cross-site`/임의 쿼리 차단 및 `immutable` 캐시 응답.
 - [api/_lib/adminAuth.js](file:///c:/Users/dugi/Desktop/자판기/api/_lib/adminAuth.js) · [scripts/hash-admin-password.mjs](file:///c:/Users/dugi/Desktop/자판기/scripts/hash-admin-password.mjs): Node `scrypt` 비밀번호 검증·세션 쿠키(`jb_admin`)·CSRF·로그인 시도 제한·설정 스키마 검증.
 - [api/admin/[...slug].js](file:///c:/Users/dugi/Desktop/자판기/api/admin/%5B...slug%5D.js): `/api/admin/me`, `/api/admin/login`, `/api/admin/logout`, `/api/admin/settings`(Redis `jb:settings` 조회/저장) 처리.
 

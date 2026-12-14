@@ -1,5 +1,5 @@
 import { getStore } from './_lib/store.js';
-import { getPolicy, isOpenNow, sendJson } from './_lib/policy.js';
+import { getLatestMeta, getPolicy, isOpenNow, sendJson } from './_lib/policy.js';
 
 export function createStatusHandler(deps = {}) {
   return async function handler(req, res) {
@@ -11,19 +11,20 @@ export function createStatusHandler(deps = {}) {
       return sendJson(res, 405, { ok: false, message: 'Method Not Allowed' }, { 'Cache-Control': 'no-store' });
     }
 
-    const currentMs = now();
-    const policy = await getPolicy(store, env);
-    const { open, reason } = isOpenNow(policy, new Date(currentMs));
-
-    let meta = null;
-    const rawMeta = await store.get('jb:latest_meta');
-    if (rawMeta) {
-      try {
-        meta = JSON.parse(rawMeta);
-      } catch {
-        meta = null;
-      }
+    const parsedUrl = new URL(req.url || '/api/status', 'https://jaebbangso.local');
+    if (parsedUrl.search && parsedUrl.search.length > 0) {
+      return sendJson(
+        res,
+        400,
+        { ok: false, reason: 'query_not_allowed', message: '상태 조회에는 쿼리 파라미터를 사용할 수 없습니다.' },
+        { 'Cache-Control': 'public, max-age=60, s-maxage=3600' }
+      );
     }
+
+    const currentMs = now();
+    const policy = await getPolicy(store, env, currentMs);
+    const { open, reason } = isOpenNow(policy, new Date(currentMs));
+    const meta = await getLatestMeta(store, currentMs);
 
     const lastSeenAt = meta?.lastSeenAt || null;
     const capturedAt = meta?.capturedAt || null;
@@ -60,7 +61,7 @@ export function createStatusHandler(deps = {}) {
         },
       },
       {
-        'Cache-Control': 'public, s-maxage=2, stale-while-revalidate=3',
+        'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=5',
       }
     );
   };

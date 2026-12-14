@@ -1,4 +1,11 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+export const POLICY_CACHE_TTL_MS = 60_000;
+export const META_CACHE_TTL_MS = 3_000;
+export const FRAME_BUCKET_MS = 120_000;
+
+const policyCache = new WeakMap();
+const metaCache = new WeakMap();
 
 export const DEFAULT_POLICY = {
   mode: 'scheduled',
@@ -10,8 +17,8 @@ export const DEFAULT_POLICY = {
   watchSeconds: 60,
   dailySeconds: 300,
   cooldownSeconds: 30,
-  staleSeconds: 90,
-  pollIntervalMs: 2000,
+  staleSeconds: 150,
+  pollIntervalMs: 5000,
 };
 
 export function safeEqual(a, b) {
@@ -61,9 +68,26 @@ export function isOpenNow(policy, date = new Date()) {
   return { open: true, reason: 'open' };
 }
 
-export async function getPolicy(store, env = process.env) {
+export function invalidatePolicyCache(store) {
+  if (store && typeof store === 'object') policyCache.delete(store);
+}
+
+export function invalidateLatestMetaCache(store) {
+  if (store && typeof store === 'object') metaCache.delete(store);
+}
+
+export async function getPolicy(store, env = process.env, nowMs = Date.now()) {
   const merged = { ...DEFAULT_POLICY };
-  const raw = await store.get('jb:settings');
+  const cached = store && typeof store === 'object' ? policyCache.get(store) : null;
+  let raw;
+  if (cached && nowMs - cached.at < POLICY_CACHE_TTL_MS) {
+    raw = cached.raw;
+  } else {
+    raw = await store.get('jb:settings');
+    if (store && typeof store === 'object') {
+      policyCache.set(store, { raw, at: nowMs });
+    }
+  }
   if (raw) {
     try {
       Object.assign(merged, JSON.parse(raw));
@@ -74,6 +98,48 @@ export async function getPolicy(store, env = process.env) {
   if (env.CAMERA_ALWAYS_OPEN === 'true') merged.mode = 'always_open';
   if (env.CAMERA_ENABLED === 'false') merged.cameraEnabled = false;
   return merged;
+}
+
+export async function getLatestMeta(store, nowMs = Date.now()) {
+  const cached = store && typeof store === 'object' ? metaCache.get(store) : null;
+  if (cached && nowMs - cached.at < META_CACHE_TTL_MS) {
+    return cached.meta;
+  }
+  let meta = null;
+  const rawMeta = await store.get('jb:latest_meta');
+  if (rawMeta) {
+    try {
+      meta = JSON.parse(rawMeta);
+    } catch {
+      meta = null;
+    }
+  }
+  if (store && typeof store === 'object') {
+    metaCache.set(store, { meta, at: nowMs });
+  }
+  return meta;
+}
+
+function signFrameBucket(bucket, secret) {
+  return createHmac('sha256', String(secret || 'jaebbangso'))
+    .update(`jb_frame_bucket:${bucket}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+export function createFrameToken(currentMs = Date.now(), secret) {
+  const bucket = Math.floor(currentMs / FRAME_BUCKET_MS);
+  return `${bucket}.${signFrameBucket(bucket, secret)}`;
+}
+
+export function verifyFrameToken(token, currentMs = Date.now(), secret) {
+  if (typeof token !== 'string') return false;
+  const match = /^(\d+)\.([0-9a-f]{16})$/i.exec(token.trim());
+  if (!match) return false;
+  const bucket = Number(match[1]);
+  const currentBucket = Math.floor(currentMs / FRAME_BUCKET_MS);
+  if (bucket !== currentBucket && bucket !== currentBucket - 1) return false;
+  return safeEqual(match[2].toLowerCase(), signFrameBucket(bucket, secret));
 }
 
 export function hashViewerId(viewerId, secret) {

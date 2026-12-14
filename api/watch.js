@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { getStore } from './_lib/store.js';
 import {
+  createFrameToken,
   formatViewerCookie,
   getKstParts,
+  getLatestMeta,
   getPolicy,
   hashViewerId,
   isOpenNow,
@@ -45,7 +47,7 @@ export function createWatchHandler(deps = {}) {
     }
 
     const currentMs = now();
-    const policy = await getPolicy(store, env);
+    const policy = await getPolicy(store, env, currentMs);
     const { open, reason } = isOpenNow(policy, new Date(currentMs));
     if (!open) {
       const msg = reason === 'camera_off' ? '카메라가 현재 꺼져 있어요.' : '지금은 재빵소 운영 시간이 아니에요.';
@@ -67,8 +69,7 @@ export function createWatchHandler(deps = {}) {
     const cooldownKey = `jb:viewer:${viewerHash}:cooldown`;
     const dailyKey = `jb:viewer:${viewerHash}:daily:${dateStr}`;
 
-    const rawMeta = await store.get('jb:latest_meta');
-    const meta = rawMeta ? JSON.parse(rawMeta) : null;
+    const meta = await getLatestMeta(store, currentMs);
 
     // 1) Keep existing expiration if user refreshes while watch ticket is still active.
     const existingActiveExp = Number(await store.get(activeKey));
@@ -85,6 +86,7 @@ export function createWatchHandler(deps = {}) {
           cooldownSeconds: policy.cooldownSeconds,
           pollIntervalMs: policy.pollIntervalMs,
           frameSeq: meta?.seq || 0,
+          frameToken: createFrameToken(currentMs, env.WATCH_TOKEN_SECRET),
         },
         extraHeaders
       );
@@ -142,6 +144,7 @@ export function createWatchHandler(deps = {}) {
         cooldownSeconds: policy.cooldownSeconds,
         pollIntervalMs: policy.pollIntervalMs,
         frameSeq: meta?.seq || 0,
+        frameToken: createFrameToken(currentMs, env.WATCH_TOKEN_SECRET),
       },
       extraHeaders
     );

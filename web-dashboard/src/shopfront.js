@@ -6,7 +6,8 @@ const cameraSection = $('#cameraSection'), toggleCameraBtn = $('#toggleCameraBtn
 
 let state = 'idle';
 let watchExpiresAt = 0;
-let pollIntervalMs = 2000;
+let pollIntervalMs = 5000;
+let currentFrameToken = '';
 let lastLoadedSeq = 0;
 let lastCapturedAt = null;
 let lastServerAgeBase = null;
@@ -198,7 +199,7 @@ function setState(next, customShade = null) {
 }
 
 function preloadFrame(seq) {
-  if (!seq || seq === lastLoadedSeq || inFlightFrame) return;
+  if (!seq || seq === lastLoadedSeq || inFlightFrame || !currentFrameToken) return;
   inFlightFrame = true;
   const buffer = new Image();
   buffer.decoding = 'async';
@@ -221,7 +222,7 @@ function preloadFrame(seq) {
       ]);
     }
   };
-  buffer.src = `/api/frame?v=${encodeURIComponent(seq)}`;
+  buffer.src = `/api/frame?v=${encodeURIComponent(seq)}&k=${encodeURIComponent(currentFrameToken)}`;
 }
 
 async function fetchStatus() {
@@ -233,6 +234,7 @@ async function fetchStatus() {
 function stopWatching(nextState = 'paused', customShade = null, automatic = false) {
   clearTimers();
   autoPaused = automatic;
+  currentFrameToken = '';
   setState(nextState, customShade);
 }
 
@@ -328,7 +330,8 @@ async function startWatch() {
     }
 
     watchExpiresAt = data.expiresAt || Date.now() + 60000;
-    pollIntervalMs = data.pollIntervalMs || 2000;
+    pollIntervalMs = data.pollIntervalMs || 5000;
+    currentFrameToken = data.frameToken || '';
     lastLoadedSeq = 0;
 
     await pollStatus();
@@ -360,7 +363,7 @@ async function initStatus() {
   }
   try {
     const status = await fetchStatus();
-    pollIntervalMs = status.policy?.pollIntervalMs || 2000;
+    pollIntervalMs = status.policy?.pollIntervalMs || 5000;
     renderInventory(status);
     if (!status.open) {
       setState('closed', closedShadeFor(status));

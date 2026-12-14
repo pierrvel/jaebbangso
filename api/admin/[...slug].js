@@ -1,6 +1,7 @@
 import { getStore } from '../_lib/store.js';
 import {
   getPolicy,
+  invalidatePolicyCache,
   isOpenNow,
   isSameOrigin,
   readRawBody,
@@ -279,6 +280,7 @@ export function createAdminHandler(deps = {}) {
         }
 
         await store.set('jb:settings', JSON.stringify(validation.settings));
+        invalidatePolicyCache(store);
         const policy = await getPolicy(store, env);
         const { open, reason } = isOpenNow(policy, new Date(now()));
         return sendJson(res, 200, { ok: true, policy, open, reason }, NO_STORE);
